@@ -1,0 +1,519 @@
+<script type="text/javascript">
+        var gk_isXlsx = false;
+        var gk_xlsxFileLookup = {};
+        var gk_fileData = {};
+        function filledCell(cell) {
+          return cell !== '' && cell != null;
+        }
+        function loadFileData(filename) {
+        if (gk_isXlsx && gk_xlsxFileLookup[filename]) {
+            try {
+                var workbook = XLSX.read(gk_fileData[filename], { type: 'base64' });
+                var firstSheetName = workbook.SheetNames[0];
+                var worksheet = workbook.Sheets[firstSheetName];
+
+                // Convert sheet to JSON to filter blank rows
+                var jsonData = XLSX.utils.sheet_to_json(worksheet, { header: 1, blankrows: false, defval: '' });
+                // Filter out blank rows (rows where all cells are empty, null, or undefined)
+                var filteredData = jsonData.filter(row => row.some(filledCell));
+
+                // Heuristic to find the header row by ignoring rows with fewer filled cells than the next row
+                var headerRowIndex = filteredData.findIndex((row, index) =>
+                  row.filter(filledCell).length >= filteredData[index + 1]?.filter(filledCell).length
+                );
+                // Fallback
+                if (headerRowIndex === -1 || headerRowIndex > 25) {
+                  headerRowIndex = 0;
+                }
+
+                // Convert filtered JSON back to CSV
+                var csv = XLSX.utils.aoa_to_sheet(filteredData.slice(headerRowIndex)); // Create a new sheet from filtered array of arrays
+                csv = XLSX.utils.sheet_to_csv(csv, { header: 1 });
+                return csv;
+            } catch (e) {
+                console.error(e);
+                return "";
+            }
+        }
+        return gk_fileData[filename] || "";
+        }
+        </script><!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>ماموریت آموزشی - بازی تیراندازی</title>
+    <style>
+        body { margin: 0; overflow: hidden; background: linear-gradient(to bottom, #87CEEB, #4682B4); font-family: 'Vazirmatn', sans-serif; touch-action: none; }
+        canvas { display: block; width: 100%; height: 100%; }
+        #hud { position: absolute; top: 10px; left: 10px; color: white; background: rgba(0,0,0,0.5); padding: 8px; border-radius: 5px; font-size: clamp(12px, 3vw, 14px); }
+        #timer { position: absolute; top: 10px; right: 10px; color: white; background: rgba(0,0,0,0.5); padding: 8px; border-radius: 5px; font-size: clamp(12px, 3vw, 14px); }
+        #score { position: absolute; top: 50px; right: 10px; color: white; background: rgba(0,0,0,0.5); padding: 8px; border-radius: 5px; font-size: clamp(12px, 3vw, 14px); }
+        #crosshair { position: absolute; top: 50%; left: 50%; width: 30px; height: 30px; transform: translate(-50%, -50%); background: url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="30" height="30"><path d="M15,0v12m0,6v12M0,15h12m6,0h12" stroke="white" stroke-width="3"/></svg>') no-repeat center; pointer-events: none; z-index: 10; }
+        #report { display: none; position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); background: white; padding: 15px; border: 2px solid #333; border-radius: 10px; text-align: right; font-family: 'Vazirmatn', sans-serif; z-index: 100; width: 90%; max-width: 400px; }
+        #report h2 { color: #333; font-size: clamp(16px, 4vw, 18px); }
+        #report p { margin: 8px 0; font-size: clamp(12px, 3vw, 14px); }
+        #report button { padding: 8px 16px; background: linear-gradient(45deg, #4CAF50, #66BB6A); color: white; border: none; border-radius: 8px; cursor: pointer; font-size: clamp(12px, 3vw, 14px); }
+        #report button:hover { background: linear-gradient(45deg, #66BB6A, #4CAF50); }
+        .swal2-container { font-family: 'Vazirmatn', sans-serif !important; z-index: 1000 !important; }
+        .swal2-input { font-family: 'Vazirmatn', sans-serif; text-align: right; width: 100%; box-sizing: border-box; font-size: clamp(12px, 3vw, 14px); }
+        #joystick { position: absolute; bottom: 20px; left: 20px; width: 100px; height: 100px; background: rgba(255,255,255,0.3); border-radius: 50%; touch-action: none; }
+        #joystick-knob { position: absolute; width: 50px; height: 50px; background: rgba(255,255,255,0.8); border-radius: 50%; transform: translate(-50%, -50%); }
+        #shoot-button { position: absolute; bottom: 20px; right: 20px; width: 80px; height: 80px; background: linear-gradient(45deg, #FF4500, #FF6347); border-radius: 50%; color: white; text-align: center; line-height: 80px; font-size: clamp(14px, 4vw, 16px); touch-action: none; }
+    </style>
+    <link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;700&display=swap" rel="stylesheet">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r134/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+</head>
+<body>
+    <div id="hud">لمس چپ: حرکت | لمس راست: نشانه‌گیری | دکمه شلیک: تیراندازی<br>ریاضی: 0/8 | فارسی: 0/6 | علوم: 0/7 | مطالعات: 0/6 | قرآن: 0/5 | هدیه: 0/4 | فناوری: 0/4</div>
+    <div id="timer">زمان: 90:00</div>
+    <div id="score">امتیاز: 0</div>
+    <div id="crosshair"></div>
+    <div id="report"></div>
+    <div id="joystick"><div id="joystick-knob"></div></div>
+    <div id="shoot-button">شلیک</div>
+    <script>
+        // فرم مشخصات
+        let playerInfo = {};
+        Swal.fire({
+            title: 'مشخصات شرکت‌کننده',
+            html: `
+                <input type="text" id="fullName" class="swal2-input" placeholder="نام و نام خانوادگی" required>
+                <input type="text" id="nationalId" class="swal2-input" placeholder="کد ملی" required>
+                <input type="text" id="school" class="swal2-input" placeholder="مدرسه" required>
+                <input type="text" id="grade" class="swal2-input" placeholder="پایه" required>
+                <input type="text" id="studentCode" class="swal2-input" placeholder="کد دانش آموزی" required>
+            `,
+            showConfirmButton: false,
+            showCancelButton: false,
+            allowOutsideClick: false,
+            didOpen: () => {
+                const inputs = ['fullName', 'nationalId', 'school', 'grade', 'studentCode'];
+                inputs.forEach((id, index) => {
+                    const input = document.getElementById(id);
+                    input.addEventListener('input', () => {
+                        if (index === inputs.length - 1 && input.value.trim()) {
+                            playerInfo = {
+                                fullName: document.getElementById('fullName').value.trim(),
+                                nationalId: document.getElementById('nationalId').value.trim(),
+                                school: document.getElementById('school').value.trim(),
+                                grade: document.getElementById('grade').value.trim(),
+                                studentCode: document.getElementById('studentCode').value.trim()
+                            };
+                            if (Object.values(playerInfo).every(val => val)) {
+                                Swal.close();
+                                startGame();
+                            }
+                        }
+                    });
+                });
+            }
+        });
+
+        function startGame() {
+            // صحنه و دوربین
+            const scene = new THREE.Scene();
+            const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 100);
+            camera.position.set(0, 2, 10);
+            const renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+            document.body.appendChild(renderer.domElement);
+
+            // نورپردازی
+            const ambientLight = new THREE.AmbientLight(0xffffff, 0.7);
+            scene.add(ambientLight);
+            const pointLight = new THREE.PointLight(0xffffff, 0.8, 50);
+            pointLight.position.set(0, 10, 0);
+            scene.add(pointLight);
+
+            // زمین با بافت چمن
+            const groundTexture = new THREE.TextureLoader().load('https://threejs.org/examples/textures/terrain/grasslight-big.jpg');
+            groundTexture.wrapS = groundTexture.wrapT = THREE.RepeatWrapping;
+            groundTexture.repeat.set(4, 4);
+            const groundGeometry = new THREE.PlaneGeometry(100, 100);
+            const groundMaterial = new THREE.MeshBasicMaterial({ map: groundTexture, side: THREE.DoubleSide });
+            const ground = new THREE.Mesh(groundGeometry, groundMaterial);
+            ground.rotation.x = -Math.PI / 2;
+            scene.add(ground);
+
+            // دیوار کوتاه اطراف زمین
+            const wallGeometry = new THREE.BoxGeometry(100, 2, 1);
+            const wallMaterial = new THREE.MeshBasicMaterial({ color: 0x8B4513 });
+            const walls = [
+                new THREE.Mesh(wallGeometry, wallMaterial),
+                new THREE.Mesh(wallGeometry, wallMaterial),
+                new THREE.Mesh(wallGeometry, wallMaterial),
+                new THREE.Mesh(wallGeometry, wallMaterial)
+            ];
+            walls[0].position.set(0, 1, -50);
+            walls[1].position.set(0, 1, 50);
+            walls[2].position.set(-50, 1, 0);
+            walls[2].rotation.y = Math.PI / 2;
+            walls[3].position.set(50, 1, 0);
+            walls[3].rotation.y = Math.PI / 2;
+            walls.forEach(wall => scene.add(wall));
+
+            // آسمان ابری (ذرات سفید)
+            const cloudParticles = new THREE.BufferGeometry();
+            const cloudPositions = new Float32Array(1000 * 3);
+            for (let i = 0; i < 1000; i++) {
+                cloudPositions[i * 3] = Math.random() * 100 - 50;
+                cloudPositions[i * 3 + 1] = Math.random() * 10 + 15;
+                cloudPositions[i * 3 + 2] = Math.random() * 100 - 50;
+            }
+            cloudParticles.setAttribute('position', new THREE.BufferAttribute(cloudPositions, 3));
+            const cloudMaterial = new THREE.PointsMaterial({ color: 0xffffff, size: 0.5, transparent: true, opacity: 0.7 });
+            const clouds = new THREE.Points(cloudParticles, cloudMaterial);
+            scene.add(clouds);
+
+            // سوالات آموزشی (40 سوال)
+            const questions = [
+                { question: "حاصل 3/4 + 2/3 چیست؟", options: ["5/7", "17/12", "1/2", "7/12"], correct: 1, subject: "Math" },
+                { question: "کدام شاعر به 'سلطان غزل' معروف است؟", options: ["سعدی", "حافظ", "مولوی", "فردوسی"], correct: 1, subject: "Persian" },
+                { question: "نیروی اصطکاک چه اثری دارد؟", options: ["افزایش سرعت", "کاهش سرعت", "تغییر جهت", "ثابت نگه داشتن"], correct: 1, subject: "Science" },
+                { question: "پرجمعیت‌ترین قاره جهان کدام است؟", options: ["آفریقا", "آسیا", "اروپا", "آمریکا"], correct: 1, subject: "Social Studies" },
+                { question: "سوره حمد چند آیه دارد؟", options: ["5", "6", "7", "8"], correct: 2, subject: "Quran" },
+                { question: "نماز ظهر چند رکعت است؟", options: ["دو", "سه", "چهار", "پنج"], correct: 2, subject: "Heavenly Gifts" },
+                { question: "اینترنت اشیا چیست؟", options: ["اتصال دستگاه‌ها به اینترنت", "ساخت کاردستی", "شبکه محلی", "طراحی گرافیک"], correct: 0, subject: "Work and Technology" },
+                { question: "مساحت مستطیلی با طول 8 و عرض 3 چیست؟", options: ["11", "24", "15", "20"], correct: 1, subject: "Math" },
+                { question: "فعل 'می‌نوشت' در چه زمانی است؟", options: ["ماضی ساده", "ماضی استمراری", "مضارع", "مستقبل"], correct: 1, subject: "Persian" },
+                { question: "هسته سلول چه نقشی دارد؟", options: ["تولید انرژی", "کنترل فعالیت‌ها", "حفاظت از سلول", "انتقال مواد"], correct: 1, subject: "Science" },
+                { question: "کدام شهر ایران به 'شهر شعر' معروف است؟", options: ["تهران", "اصفهان", "شیراز", "تبریز"], correct: 2, subject: "Social Studies" },
+                { question: "ترجمه آیه 'قل هو الله احد' چیست؟", options: ["بگو او خداست", "بگو او خدای یگانه است", "بگو خدا یکی است", "بگو خدا بزرگ است"], correct: 1, subject: "Quran" },
+                { question: "کدام عضو در وضو دو بار شسته می‌شود؟", options: ["سر", "پاها", "دست‌ها", "صورت"], correct: 2, subject: "Heavenly Gifts" },
+                { question: "پروتکل HTTP چه کاری انجام می‌دهد؟", options: ["ذخیره داده", "انتقال صفحات وب", "اتصال فلزات", "طراحی وب"], correct: 1, subject: "Work and Technology" },
+                { question: "ب.م.م 12 و 18 چیست؟", options: ["6", "12", "18", "36"], correct: 0, subject: "Math" },
+                { question: "تشبیه در 'چهره‌اش چون ماه است' چیست؟", options: ["چهره", "ماه", "چون", "است"], correct: 1, subject: "Persian" },
+                { question: "قطب‌های همنام آهنربا چه می‌کنند؟", options: ["جذب می‌شوند", "دفع می‌شوند", "خنثی می‌شوند", "می‌چرخند"], correct: 1, subject: "Science" },
+                { question: "صادرات اصلی ایران چیست؟", options: ["گاز", "نفت", "زعفران", "فرش"], correct: 1, subject: "Social Studies" },
+                { question: "حفظ کدام سوره در شب قدر توصیه شده؟", options: ["فاتحه", "قدر", "ناس", "فلق"], correct: 1, subject: "Quran" },
+                { question: "حاصل 15 × (3 + 2) چیست؟", options: ["45", "60", "75", "90"], correct: 2, subject: "Math" },
+                { question: "مساحت دایره‌ای با شعاع 7 چیست؟ (π=3.14)", options: ["153.86", "43.96", "21.98", "307.72"], correct: 0, subject: "Math" },
+                { question: "نثر مرسل چیست؟", options: ["نثر پیچیده", "نثر ساده و روان", "نثر شعرگونه", "نثر تاریخی"], correct: 1, subject: "Persian" },
+                { question: "چرخه آب شامل چیست؟", options: ["تبخیر", "ذوب", "انجماد", "فشار"], correct: 0, subject: "Science" },
+                { question: "قوه مجریه در ایران چه وظیفه‌ای دارد؟", options: ["تصویب قوانین", "اجرای قوانین", "نظارت بر قوانین", "تفسیر قوانین"], correct: 1, subject: "Social Studies" },
+                { question: "صلوات کامل چیست؟", options: ["اللهم صل علی محمد", "اللهم صل علی محمد و آل محمد", "اللهم صل علی علی", "اللهم صل علی حسن"], correct: 1, subject: "Heavenly Gifts" },
+                { question: "عدد اول چیست؟", options: ["قابل تقسیم بر 1", "قابل تقسیم بر 2", "فقط قابل تقسیم بر 1 و خودش", "قابل تقسیم بر 3"], correct: 2, subject: "Math" },
+                { question: "مفهوم بیت 'جهان پر از فریاد است' چیست؟", options: ["شادی", "بی‌عدالتی", "آرامش", "عشق"], correct: 1, subject: "Persian" },
+                { question: "فسیل‌ها در چه سنگ‌هایی یافت می‌شوند؟", options: ["آذرین", "رسوبی", "دگرگونی", "مصنوعی"], correct: 1, subject: "Science" },
+                { question: "نوروز متعلق به کدام فرهنگ است؟", options: ["عربی", "ترکی", "ایرانی", "هندی"], correct: 2, subject: "Social Studies" },
+                { question: "واحد جریان الکتریکی چیست؟", options: ["ولت", "آمپر", "وات", "اهم"], correct: 1, subject: "Science" },
+                { question: "حاصل 2^3 × 3^2 چیست؟", options: ["24", "72", "48", "18"], correct: 1, subject: "Math" },
+                { question: "کدام کلمه جمع است؟", options: ["کتاب", "کتاب‌ها", "کتابچه", "کتابدار"], correct: 1, subject: "Persian" },
+                { question: "انرژی خورشیدی چه نوع انرژی است؟", options: ["فسیلی", "تجدیدپذیر", "هسته‌ای", "شیمیایی"], correct: 1, subject: "Science" },
+                { question: "پایتخت صفویان کدام شهر بود؟", options: ["تهران", "اصفهان", "شیراز", "تبریز"], correct: 1, subject: "Social Studies" },
+                { question: "نام دیگر سوره فاتحه چیست؟", options: ["ام‌الکتاب", "قدر", "ناس", "فلق"], correct: 0, subject: "Quran" },
+                { question: "وضو از کدام عضو شروع می‌شود؟", options: ["سر", "صورت", "دست‌ها", "پاها"], correct: 1, subject: "Heavenly Gifts" },
+                { question: "برنامه‌نویسی چیست؟", options: ["طراحی گرافیک", "نوشتن کد برای کامپیوتر", "ساخت سخت‌افزار", "تعمیر کامپیوتر"], correct: 1, subject: "Work and Technology" },
+                { question: "ک.م.م 8 و 12 چیست؟", options: ["4", "8", "12", "24"], correct: 3, subject: "Math" },
+                { question: "کدام حیوان گیاه‌خوار است؟", options: ["گرگ", "گوزن", "شیر", "عقاب"], correct: 1, subject: "Science" },
+                { question: "کدام کشور در همسایگی ایران نیست؟", options: ["ترکیه", "عراق", "هند", "افغانستان"], correct: 2, subject: "Social Studies" }
+            ];
+
+            // دشمن‌ها (حداکثر 2 دشمن همزمان)
+            const enemies = [];
+            const maxEnemies = 2;
+            function spawnEnemy(index) {
+                if (index >= questions.length) return;
+                const q = questions[index];
+                const enemyGroup = new THREE.Group();
+                const bodyGeometry = new THREE.CylinderGeometry(2.5, 2.5, 6, 32);
+                const bodyMaterial = new THREE.MeshBasicMaterial({ color: 0x1E90FF });
+                const body = new THREE.Mesh(bodyGeometry, bodyMaterial);
+                body.position.y = 3;
+                body.rotation.x = Math.PI / 2; // استوانه افقی
+                enemyGroup.add(body);
+
+                // متن سوال (واضح‌تر)
+                const canvas = document.createElement('canvas');
+                canvas.width = 2048;
+                canvas.height = 512;
+                const ctx = canvas.getContext('2d');
+                ctx.fillStyle = 'black';
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+                ctx.fillStyle = 'white';
+                ctx.font = 'bold 80px Vazirmatn';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillText(q.question, canvas.width / 2, canvas.height / 2);
+                const texture = new THREE.CanvasTexture(canvas);
+                const textGeometry = new THREE.PlaneGeometry(8, 2);
+                const textMaterial = new THREE.MeshBasicMaterial({ map: texture, transparent: true });
+                const text = new THREE.Mesh(textGeometry, textMaterial);
+                text.position.set(0, 4.5, 0);
+                enemyGroup.add(text);
+
+                // گزینه‌ها (همه سفید روی مشکی، عمودی)
+                q.options.forEach((option, i) => {
+                    const optionCanvas = document.createElement('canvas');
+                    optionCanvas.width = 1024;
+                    optionCanvas.height = 256;
+                    const optionCtx = optionCanvas.getContext('2d');
+                    optionCtx.fillStyle = 'black';
+                    optionCtx.fillRect(0, 0, optionCanvas.width, optionCanvas.height);
+                    optionCtx.fillStyle = 'white';
+                    optionCtx.font = 'bold 48px Vazirmatn';
+                    optionCtx.textAlign = 'center';
+                    optionCtx.textBaseline = 'middle';
+                    optionCtx.fillText(option, optionCanvas.width / 2, optionCanvas.height / 2);
+                    const optionTexture = new THREE.CanvasTexture(optionCanvas);
+                    const optionGeometry = new THREE.PlaneGeometry(5, 1.25);
+                    const optionMaterial = new THREE.MeshBasicMaterial({ map: optionTexture, transparent: true });
+                    const optionMesh = new THREE.Mesh(optionGeometry, optionMaterial);
+                    optionMesh.position.set(0, 3 - i * 1, 0);
+                    optionMesh.userData = { isCorrect: i === q.correct, enemy: enemyGroup, subject: q.subject };
+                    enemyGroup.add(optionMesh);
+                });
+
+                // موقعیت تصادفی
+                let pos;
+                do {
+                    const angle = Math.random() * Math.PI * 2;
+                    const radius = 12 + Math.random() * 8;
+                    pos = new THREE.Vector3(Math.cos(angle) * radius, 3, Math.sin(angle) * radius);
+                } while (pos.distanceTo(camera.position) < 10);
+                enemyGroup.position.copy(pos);
+                scene.add(enemyGroup);
+                enemies.push(enemyGroup);
+            }
+
+            // تولید دشمن‌های اولیه
+            for (let i = 0; i < Math.min(maxEnemies, questions.length); i++) {
+                spawnEnemy(i);
+            }
+
+            // کنترل‌های لمسی
+            const joystick = document.getElementById('joystick');
+            const knob = document.getElementById('joystick-knob');
+            const shootButton = document.getElementById('shoot-button');
+            let joystickActive = false;
+            let joystickStart = { x: 0, y: 0 };
+            let joystickDelta = { x: 0, y: 0 }; // تعریف متغیر
+            let rotation = { x: 0, y: 0 };
+            joystick.addEventListener('touchstart', (e) => {
+                e.preventDefault();
+                joystickActive = true;
+                const touch = e.touches[0];
+                joystickStart.x = touch.clientX;
+                joystickStart.y = touch.clientY;
+            }, { passive: false });
+            joystick.addEventListener('touchmove', (e) => {
+                e.preventDefault();
+                if (joystickActive) {
+                    const touch = e.touches[0];
+                    joystickDelta.x = (touch.clientX - joystickStart.x) * 0.015;
+                    joystickDelta.y = (touch.clientY - joystickStart.y) * 0.015;
+                    const dist = Math.min(1, Math.sqrt(joystickDelta.x ** 2 + joystickDelta.y ** 2));
+                    joystickDelta.x *= dist;
+                    joystickDelta.y *= dist;
+                    knob.style.left = `${50 + joystickDelta.x * 25}px`;
+                    knob.style.top = `${50 + joystickDelta.y * 25}px`;
+                }
+            }, { passive: false });
+            joystick.addEventListener('touchend', () => {
+                joystickActive = false;
+                joystickDelta = { x: 0, y: 0 };
+                knob.style.left = '50px';
+                knob.style.top = '50px';
+            }, { passive: false });
+
+            // نشانه‌گیری با کشیدن انگشت
+            let touchRotation = false;
+            let touchStart = { x: 0, y: 0 };
+            document.addEventListener('touchstart', (e) => {
+                for (let touch of e.touches) {
+                    if (touch.clientX > window.innerWidth / 2 && touch.target !== shootButton) {
+                        touchRotation = true;
+                        touchStart.x = touch.clientX;
+                        touchStart.y = touch.clientY;
+                        break;
+                    }
+                }
+            }, { passive: false });
+            document.addEventListener('touchmove', (e) => {
+                if (touchRotation) {
+                    for (let touch of e.touches) {
+                        if (touch.clientX > window.innerWidth / 2 && touch.target !== shootButton) {
+                            rotation.y -= (touch.clientX - touchStart.x) * 0.0025;
+                            rotation.x -= (touch.clientY - touchStart.y) * 0.0025;
+                            rotation.x = Math.max(-Math.PI / 3, Math.min(Math.PI / 3, rotation.x));
+                            touchStart.x = touch.clientX;
+                            touchStart.y = touch.clientY;
+                            break;
+                        }
+                    }
+                }
+            }, { passive: false });
+            document.addEventListener('touchend', (e) => {
+                if (e.touches.length === 0 || ![...e.touches].some(t => t.clientX > window.innerWidth / 2)) {
+                    touchRotation = false;
+                }
+            }, { passive: false });
+
+            // تیراندازی
+            const raycaster = new THREE.Raycaster();
+            const mouseVec = new THREE.Vector2();
+            let score = 0;
+            let nextEnemyIndex = maxEnemies;
+            const scoresBySubject = { Math: 0, Persian: 0, Science: 0, 'Social Studies': 0, Quran: 0, 'Heavenly Gifts': 0, 'Work and Technology': 0 };
+            const maxQuestions = { Math: 8, Persian: 6, Science: 7, 'Social Studies': 6, Quran: 5, 'Heavenly Gifts': 4, 'Work and Technology': 4 };
+            function shoot() {
+                mouseVec.set(0, 0);
+                raycaster.setFromCamera(mouseVec, camera);
+                const intersects = raycaster.intersectObjects(scene.children, true);
+                for (let intersect of intersects) {
+                    if (intersect.object.userData && intersect.object.userData.enemy) {
+                        const enemy = intersect.object.userData.enemy;
+                        const subject = intersect.object.userData.subject;
+                        if (intersect.object.userData.isCorrect) {
+                            score += 10;
+                            scoresBySubject[subject]++;
+                            scene.remove(enemy);
+                            enemies.splice(enemies.indexOf(enemy), 1);
+                            document.getElementById('score').innerText = `امتیاز: ${score}`;
+                            document.getElementById('hud').innerHTML = `لمس چپ: حرکت | لمس راست: نشانه‌گیری | دکمه شلیک: تیراندازی<br>ریاضی: ${scoresBySubject['Math']}/8 | فارسی: ${scoresBySubject['Persian']}/6 | علوم: ${scoresBySubject['Science']}/7 | مطالعات: ${scoresBySubject['Social Studies']}/6 | قرآن: ${scoresBySubject['Quran']}/5 | هدیه: ${scoresBySubject['Heavenly Gifts']}/4 | فناوری: ${scoresBySubject['Work and Technology']}/4`;
+                            Swal.fire({
+                                title: 'پاسخ صحیح!',
+                                text: 'آفرین! پاسخ شما درست بود.',
+                                icon: 'success',
+                                timer: 1500,
+                                showConfirmButton: false,
+                                customClass: { popup: 'swal2-container' }
+                            });
+                            if (nextEnemyIndex < questions.length) {
+                                spawnEnemy(nextEnemyIndex);
+                                nextEnemyIndex++;
+                            }
+                        } else {
+                            score = Math.max(0, score - 5);
+                            document.getElementById('score').innerText = `امتیاز: ${score}`;
+                            Swal.fire({
+                                title: 'پاسخ نادرست!',
+                                text: 'متأسفیم، پاسخ شما اشتباه بود.',
+                                icon: 'error',
+                                timer: 1500,
+                                showConfirmButton: false,
+                                customClass: { popup: 'swal2-container' }
+                            });
+                        }
+                        if (enemies.length === 0 && nextEnemyIndex >= questions.length) {
+                            clearInterval(timerInterval);
+                            showReport();
+                        }
+                        break;
+                    }
+                }
+            }
+            shootButton.addEventListener('touchstart', (e) => {
+                e.preventDefault();
+                shoot();
+            }, { passive: false });
+
+            // تایمر
+            let timeLeft = 90 * 60;
+            const timerDiv = document.getElementById('timer');
+            const timerInterval = setInterval(() => {
+                timeLeft--;
+                const minutes = Math.floor(timeLeft / 60);
+                const seconds = timeLeft % 60;
+                timerDiv.innerText = `زمان: ${minutes}:${seconds.toString().padStart(2, '0')}`;
+                if (timeLeft <= 0) {
+                    clearInterval(timerInterval);
+                    showReport();
+                }
+            }, 1000);
+
+            // کارنامه
+            function showReport() {
+                document.getElementById('hud').style.display = 'none';
+                document.getElementById('timer').style.display = 'none';
+                document.getElementById('score').style.display = 'none';
+                document.getElementById('crosshair').style.display = 'none';
+                document.getElementById('joystick').style.display = 'none';
+                document.getElementById('shoot-button').style.display = 'none';
+                document.getElementById('report').style.display = 'block';
+                const weights = { Math: 2, Persian: 2, Science: 2, 'Social Studies': 1, Quran: 1, 'Heavenly Gifts': 1, 'Work and Technology': 1 };
+                let totalScore = 0;
+                let maxScore = 0;
+                for (let subject in scoresBySubject) {
+                    totalScore += scoresBySubject[subject] * weights[subject] * 10;
+                    maxScore += maxQuestions[subject] * weights[subject] * 10;
+                }
+                const percentage = (totalScore / maxScore * 100).toFixed(2);
+                const grade = (percentage / 5).toFixed(2);
+                document.getElementById('report').innerHTML = `
+                    <h2>کارنامه</h2>
+                    <p>نام و نام خانوادگی: ${playerInfo.fullName}</p>
+                    <p>کد ملی: ${playerInfo.nationalId}</p>
+                    <p>مدرسه: ${playerInfo.school}</p>
+                    <p>پایه: ${playerInfo.grade}</p>
+                    <p>کد دانش آموزی: ${playerInfo.studentCode}</p>
+                    <p>امتیاز کل: ${totalScore} از ${maxScore} (${percentage}%)</p>
+                    <p>معدل: ${grade}</p>
+                    <h3>جزئیات دروس:</h3>
+                    <p>ریاضی: ${scoresBySubject['Math']} از 8</p>
+                    <p>فارسی: ${scoresBySubject['Persian']} از 6</p>
+                    <p>علوم: ${scoresBySubject['Science']} از 7</p>
+                    <p>مطالعات اجتماعی: ${scoresBySubject['Social Studies']} از 6</p>
+                    <p>قرآن: ${scoresBySubject['Quran']} از 5</p>
+                    <p>هدیه‌های آسمانی: ${scoresBySubject['Heavenly Gifts']} از 4</p>
+                    <p>کار و فناوری: ${scoresBySubject['Work and Technology']} از 4</p>
+                    <div style="margin-top: 20px; border: 2px dashed #000; width: 120px; height: 80px; line-height: 80px; text-align: center; margin-left: auto; margin-right: auto;">مهر</div>
+                    <button onclick="window.print()">چاپ کارنامه</button>
+                `;
+            }
+
+            // انیمیشن و کنترل‌ها
+            const clock = new THREE.Clock();
+            function animate() {
+                requestAnimationFrame(animate);
+                const delta = clock.getDelta();
+                const speed = 8 * delta;
+                const moveVector = new THREE.Vector3(joystickDelta.x * speed, 0, -joystickDelta.y * speed);
+                camera.position.add(moveVector);
+                camera.position.x = Math.max(-50, Math.min(50, camera.position.x));
+                camera.position.z = Math.max(-50, Math.min(50, camera.position.z));
+                camera.position.y = 2;
+                camera.rotation.y = -rotation.y;
+                camera.rotation.x = -rotation.x;
+                enemies.forEach(enemy => {
+                    const direction = camera.position.clone().sub(enemy.position).normalize();
+                    enemy.rotation.y = Math.atan2(direction.x, direction.z);
+                    enemy.rotation.z = Math.sin(Date.now() * 0.001) * 0.1; // انیمیشن ملایم
+                });
+                renderer.render(scene, camera);
+            }
+            animate();
+
+            // تنظیم اندازه صفحه
+            window.addEventListener('resize', () => {
+                camera.aspect = window.innerWidth / window.innerHeight;
+                camera.updateProjectionMatrix();
+                renderer.setSize(window.innerWidth, window.innerHeight);
+            });
+
+            // جلوگیری از خروج
+            window.addEventListener('beforeunload', e => {
+                e.preventDefault();
+                e.returnValue = '';
+                Swal.fire({
+                    title: 'آیا مطمئن هستید که می‌خواهید خارج شوید؟',
+                    text: 'پیشرفت شما ذخیره نمی‌شود!',
+                    icon: 'warning',
+                    showCancelButton: true,
+                    confirmButtonText: 'بله',
+                    cancelButtonText: 'خیر',
+                    customClass: { confirmButton: 'swal2-confirm', cancelButton: 'swal2-cancel' }
+                }).then(result => {
+                    if (result.isConfirmed) {
+                        window.location = 'about:blank';
+                    }
+                });
+                return 'آیا مطمئن هستید که می‌خواهید خارج شوید؟';
+            });
+        }
+    </script>
+</body>
+</html>
